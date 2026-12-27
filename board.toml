@@ -370,7 +370,9 @@ ramdisk_max_bytes = 199229440
 "fingerprint" = true
 # The macOS seed keeps the Data template's owners, so it is made as root (runtime.py prints the command).
 "data_seed_tool" = "scripts/make-macos-data-seed.py"
-"skip_setup" = true
+# 128 GB unit experiment: do NOT skip Setup Assistant; the seed has no prebuilt account and no
+# .AppleSetupDone, so first boot shows Language Chooser + OOBE (account created there).
+"skip_setup" = false
 # The persistent Data store sits below the 1 GiB log reserve at the end of userdata and must clear the root image
 # (16.4 GiB with OS, SystemOS, App and their .vroot tables). 215 GiB overlapped it by 36 MiB; 210 GiB leaves 5 GiB.
 # 128 GB (8+128) unit: userdata is 0x1A4C3BB000 = 105.19 GiB. 82 GiB Data + 16.4 GiB root image + 1 GiB log reserve
