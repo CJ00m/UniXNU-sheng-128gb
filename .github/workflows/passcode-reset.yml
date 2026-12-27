@@ -1,0 +1,295 @@
+name: sheng one-shot AKS keybag recovery image
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: GitHub Actions run ID that produced the original macOS 27.3 artifact
+        required: true
+        type: string
+        default: '52116561400'
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: sheng-keybag-recovery-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  recovery-image:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      UNIXNU_IPSW_JOBS: 16
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      GITHUB_TOKEN: ${{ github.token }}
+      UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+      UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+      UNIXNU_LAB_USER: MessDo
+      UNIXNU_PAGE_SIZE: '16384'
+      UNIXNU_GPU_BACKEND: native
+      SHENG_RAM_GB: '8'
+
+    steps:
+      - name: Check out the exact device source used by the original build
+        uses: actions/checkout@v4
+        with:
+          ref: 8b9a1cf
+          path: device
+          submodules: recursive
+
+      - name: Download the original build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sheng-macos-27-16k
+          path: original-artifact
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id }}
+
+      - name: Verify the original seed and artifact metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s original-artifact/data.dbr || {
+            echo 'data.dbr is missing or empty in the source artifact' >&2
+            exit 1
+          }
+          test -s original-artifact/package.manifest.json || {
+            echo 'package.manifest.json is missing from the source artifact' >&2
+            exit 1
+          }
+          echo 'Original seed file:'
+          ls -lh original-artifact/data.dbr
+          shasum -a 256 original-artifact/data.dbr
+          python3 -m json.tool original-artifact/package.manifest.json >/dev/null
+          echo 'package.manifest.json is valid JSON.'
+
+      - name: Check out pinned UniXNU core
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: e839161d2405ef2fcb4bea26ba72e6203aabc1bf
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out pinned NativeMetal
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/NativeMetal
+          ref: 6e484f522ef620d1fa93a58a32f3f27ea054b43e
+          path: NativeMetal
+
+      - name: Check out pinned sheng UEFI
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/uefi-sheng
+          ref: f8cd5789f33614fabee0901fbb512b050efbaa58
+          path: uefi-sheng
+          submodules: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo 'No usable Xcode 26 installation found' >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Restore cached build inputs
+        uses: actions/cache/restore@v4
+        with:
+          key: sheng-macos27-nativemetal-v2-16k-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: sheng-macos27-nativemetal-v2-16k-${{ runner.os }}-
+          path: |
+            UniXNU/out/feeds
+            NativeMetal/target
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/native-metal
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
+            device/drivers/Ath12kWifi/deps
+            device/.cache/firmware
+
+      - name: Install build tools and configure Rust / NativeMetal
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
+          LLVM_PREFIX=$(brew --prefix llvm)
+          LLD_PREFIX=$(brew --prefix lld)
+          BISON_PREFIX=$(brew --prefix bison)
+          {
+            echo "$HOME/.cargo/bin"
+            echo "$BISON_PREFIX/bin"
+          } >> "$GITHUB_PATH"
+          TOOLCHAIN_DIR="$GITHUB_WORKSPACE/uefi-toolchain"
+          mkdir -p "$TOOLCHAIN_DIR"
+          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
+          done
+          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          {
+            echo "CLANG_BIN=$TOOLCHAIN_DIR/"
+            echo "NATIVE_METAL_DIR=$GITHUB_WORKSPACE/NativeMetal"
+            echo "UNIXNU_NATIVEMETAL_DIR=$GITHUB_WORKSPACE/NativeMetal"
+          } >> "$GITHUB_ENV"
+          RUST_CHANNEL="stable"
+          if [ -f NativeMetal/rust-toolchain.toml ]; then
+            RUST_CHANNEL=$(python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
+          print(tc.get('channel', 'stable'))
+          PY
+          )
+          fi
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+          rustup default "$RUST_CHANNEL"
+
+      - name: Identify the matching kernel SDK cache
+        id: kernel-sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, os, subprocess
+          from pathlib import Path
+          version = (
+              subprocess.check_output(['xcodebuild', '-version'])
+              + subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'])
+              + b'16k'
+          )
+          key = 'sheng-macos27-kernel-v2-16k-' + hashlib.sha256(version).hexdigest()[:16]
+          with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
+              output.write('key=' + key + '\n')
+          PY
+
+      - name: Restore kernel compile records
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ steps.kernel-sdk.outputs.key }}-${{ github.run_id }}
+          restore-keys: ${{ steps.kernel-sdk.outputs.key }}-
+          path: |
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/xnu-inputs.json
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/xnu-work
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/fakeroot
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/xnu
+
+      - name: Configure UniXNU and fetch OS inputs
+        working-directory: UniXNU
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./unixnu defconfig sheng_macos_defconfig -D ../device --os macos-27
+          ./unixnu fetch --os macos-27
+
+      - name: Stage the original Data seed into this exact build tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK_DIR="UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
+          mkdir -p "$WORK_DIR/runtime"
+          cp -f original-artifact/data.dbr "$WORK_DIR/runtime/data.dbr"
+          cmp -s original-artifact/data.dbr "$WORK_DIR/runtime/data.dbr"
+          echo 'Original data.dbr staged; SHA256:'
+          shasum -a 256 "$WORK_DIR/runtime/data.dbr"
+
+      - name: Prepare macOS using the staged original Data seed
+        working-directory: UniXNU
+        env:
+          UNIXNU_ROOT: ${{ github.workspace }}/UniXNU
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ../device/scripts/prepare-macos-install.py
+
+      - name: Build the normal 8 GB base image and firmware inputs
+        working-directory: device
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/package.sh \
+            --os macos-27 \
+            --page-size 16k \
+            --ram 8gb \
+            --gpu-backend native \
+            --unixnu ../UniXNU \
+            --uefi ../uefi-sheng
+
+      - name: Build a separate one-shot passcode-reset image
+        shell: bash
+        env:
+          WORK_DIR: UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
+        run: |
+          set -euo pipefail
+          : "${UNIXNU_UNIQUE_CHIP_ID:?Repository secret UNIXNU_UNIQUE_CHIP_ID is required}"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cp -a device device-passreset
+          python3 - <<'PY'
+          from pathlib import Path
+          import tomllib
+
+          path = Path('device-passreset/board.toml')
+          text = path.read_text(encoding='utf-8')
+          needle = '"aks-keybag=1",'
+          if text.count(needle) != 1:
+              raise SystemExit(f'Expected exactly one macOS aks-keybag entry; found {text.count(needle)}')
+          if '"passcode-reset=1"' in text:
+              raise SystemExit('passcode-reset=1 already exists; refusing to duplicate it')
+          text = text.replace(needle, needle + ' "passcode-reset=1",', 1)
+          path.write_text(text, encoding='utf-8')
+
+          parsed = tomllib.loads(text)
+          args = parsed['os_overrides']['macos-27.3-26C5035r']['payload']['kernel_args']
+          if 'passcode-reset=1' not in args:
+              raise SystemExit('passcode-reset=1 was not inserted into the macOS kernel_args')
+          command_line = ' '.join(args)
+          print(f'One-shot macOS kernel_args length: {len(command_line)} characters')
+          if len(command_line) >= 1000:
+              raise SystemExit('Kernel command line is too long; refusing to build')
+          PY
+
+          SEED="$GITHUB_WORKSPACE/$WORK_DIR/runtime/data.dbr"
+          test -s "$SEED"
+          mkdir -p out
+          python3 UniXNU/unixnu build payload \
+            -D "$GITHUB_WORKSPACE/device-passreset" \
+            --os macos-27 \
+            --uefi "$GITHUB_WORKSPACE/uefi-sheng" \
+            --gpu-backend native \
+            --unique-chip-id "$UNIXNU_UNIQUE_CHIP_ID" \
+            --data-ramdisk "$SEED"
+          python3 UniXNU/unixnu bootimg \
+            -D "$GITHUB_WORKSPACE/device-passreset" \
+            --os macos-27 \
+            --uefi "$GITHUB_WORKSPACE/uefi-sheng" \
+            --gpu-backend native \
+            --unique-chip-id "$UNIXNU_UNIQUE_CHIP_ID" \
+            -o out/passcode-reset-boot-8gb.img
+          test -s out/passcode-reset-boot-8gb.img
+          shasum -a 256 out/passcode-reset-boot-8gb.img
+
+      - name: Upload only the temporary recovery image
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-passcode-reset-boot-8gb
+          path: out/passcode-reset-boot-8gb.img
+          compression-level: 0
+          retention-days: 3
