@@ -36,7 +36,7 @@ jobs:
       - name: Check out the exact device source used by the original build
         uses: actions/checkout@v4
         with:
-          ref: 8b9a1cf
+          ref: 8b9a1cf28560cdc011b3ba7c89e06963ed98a67d
           path: device
           submodules: recursive
 
