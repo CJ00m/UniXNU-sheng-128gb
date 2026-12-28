@@ -324,11 +324,25 @@ jobs:
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
 
+      - name: Stage fingerprint TAs (owner-supplied, sha256-checked)
+        env:
+          TA_URL: https://github.com/mengshengzhijie/UniXNU-sheng-128gb/releases/download/tmp-touchid-inputs
+        run: |
+          set -euo pipefail
+          dir=device/.cache/firmware/qcom/sm8550/sheng
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/fpcsheng.mbn" "$TA_URL/fpcsheng.mbn"
+          curl -fsSL -o "$dir/keymint.mbn" "$TA_URL/keymint.mbn"
+          echo "ef54dbfa38d5a44907a3ca1063665e64c385dbbb73716a8adbdb94713a9f33c0  $dir/fpcsheng.mbn" | shasum -a 256 -c -
+          echo "0944104c72f9f4e687f4da08cf4c29085d91690ac9f80f0655c70697eeff78a2  $dir/keymint.mbn" | shasum -a 256 -c -
+          ls -la "$dir"
+
       - name: package
         working-directory: device
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ steps.seed-key.outputs.seed }}
           UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          UNIXNU_LAB_USER: MessDo
           UNIXNU_DATA_GIB: ${{ inputs.data_size_gib }}
           GITHUB_TOKEN: ${{ github.token }}
           INIT_DATA: ${{ inputs.init_data }}
