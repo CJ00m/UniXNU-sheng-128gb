@@ -337,6 +337,9 @@ jobs:
           echo "0944104c72f9f4e687f4da08cf4c29085d91690ac9f80f0655c70697eeff78a2  $dir/keymint.mbn" | shasum -a 256 -c -
           ls -la "$dir"
 
+      - name: Apply sheng no-passcode keybag / Touch ID auth fix
+        run: python3 device/scripts/apply-sheng-keybag-touchid-fix.py
+
       - name: package
         working-directory: device
         env:
