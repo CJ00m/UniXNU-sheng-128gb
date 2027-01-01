@@ -5,14 +5,15 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-# Public GopFramebuffer 9c23b508. Re-review both sides when changing the pin.
+# Public GopFramebuffer 9c23b508. The local patch carries the LCD identity/refresh changes.
+# Re-review both sides when changing the pin or the local LCD patches.
 INPUTS = {
     'NativeDpuBackend.h': 'c21c6e8642d2a8e20922363d818cc26f1e69acc84a5462383347d44b1d0abee8',
     'NativeLegacyDisplay.cpp': 'cc5c7439f72b527bc2c69c2be11471dfb9f0b8881352b3b4885e135a39c6d008',
 }
 OUTPUTS = {
     'NativeDpuBackend.h': 'b3aca771a29d7b314e35252cd18886cea7599eb58f38a3ed22f2ffc8520da221',
-    'NativeLegacyDisplay.cpp': '91fab05e727b7827c323fde0606534593946916fcde016d83fd6be73a4883554',
+    'NativeLegacyDisplay.cpp': 'efacf460d9009cb4c38726e054efc05184729e374757fd1adfffbe8e1d8d1984',
 }
 INCLUDES = ('ShengDpu9Motion.h', 'ShengDpu9Layers.inc', 'ShengDpu9Video.inc', 'ShengDpu9Planes.inc')
 
