@@ -13,7 +13,7 @@ INPUTS = {
 }
 OUTPUTS = {
     'NativeDpuBackend.h': 'b3aca771a29d7b314e35252cd18886cea7599eb58f38a3ed22f2ffc8520da221',
-    'NativeLegacyDisplay.cpp': 'efacf460d9009cb4c38726e054efc05184729e374757fd1adfffbe8e1d8d1984',
+    'NativeLegacyDisplay.cpp': 'f9bbe5c2172811eb69950e5d63a4ed40fd8904182c5a4f2756aedcb5e1444526',
 }
 INCLUDES = ('ShengDpu9Motion.h', 'ShengDpu9Layers.inc', 'ShengDpu9Video.inc', 'ShengDpu9Planes.inc')
 
