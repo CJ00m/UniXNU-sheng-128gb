@@ -219,6 +219,17 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$RUNNER_TEMP/rustup-init.sh"
             sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --default-toolchain none --no-modify-path
             export PATH="$CARGO_HOME/bin:$PATH"
+            # Homebrew glslang on Intel compiles spirv-tools from source (~10 min).
+            # Use Khronos prebuilt universal macOS release for glslangValidator.
+            mkdir -p "$HOME/glslang-prebuilt"
+            GLSLANG_TARBALL="$RUNNER_TEMP/glslang-macos-universal.tar.gz"
+            curl -fL --retry 5 --retry-delay 10 -o "$GLSLANG_TARBALL" \
+              "https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz"
+            tar -xzf "$GLSLANG_TARBALL" -C "$HOME/glslang-prebuilt"
+            rm -f "$GLSLANG_TARBALL"
+            GLSLANG_VALIDATOR=$(find "$HOME/glslang-prebuilt" -type f -name glslangValidator -perm -u+x -print -quit)
+            [ -n "$GLSLANG_VALIDATOR" ] || { echo "Prebuilt glslangValidator not found" >&2; exit 1; }
+            GLSLANG_BIN=$(dirname "$GLSLANG_VALIDATOR")
           else
             brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
             LLVM_PREFIX=$(brew --prefix llvm)
@@ -245,6 +256,12 @@ jobs:
           ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "$OBJCOPY_BIN" >> "$GITHUB_PATH"
+          if [ "$RUNNER_ARCH" = "X64" ]; then
+            # Keep the real bin directory so glslangValidator finds its bundled dylibs.
+            [ -x "$GLSLANG_BIN/glslangValidator" ] || { echo "Prebuilt glslangValidator is not executable" >&2; exit 1; }
+            echo "$GLSLANG_BIN" >> "$GITHUB_PATH"
+            echo "glslang bin: $GLSLANG_BIN"
+          fi
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "LLVM prefix: $LLVM_PREFIX"
