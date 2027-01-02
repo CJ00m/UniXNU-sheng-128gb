@@ -186,8 +186,8 @@ jobs:
         id: build-cache
         uses: actions/cache/restore@v4
         with:
-          key: sheng-macos27-nativemetal-v2-${{ inputs.page_size }}-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: sheng-macos27-nativemetal-v2-${{ inputs.page_size }}-${{ runner.os }}-
+          key: sheng-macos27-nativemetal-v2-${{ inputs.page_size }}-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: sheng-macos27-nativemetal-v2-${{ inputs.page_size }}-${{ runner.os }}-${{ runner.arch }}-
           path: |
             UniXNU/out/feeds
             NativeMetal/target
@@ -198,11 +198,34 @@ jobs:
 
       - name: Install build tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          if [ "$RUNNER_ARCH" = "X64" ]; then
+            # Homebrew no longer ships Intel bottles for LLVM and Rust.
+            # Use the official prebuilt LLVM release and the rustup binary.
+            brew install dtc cmake mtools ninja bison pkgconf unifdef openssl@3 zstd blacktop/tap/ipsw glslang
+            mkdir -p "$HOME/llvm-prebuilt"
+            LLVM_TARBALL="$RUNNER_TEMP/llvm-macos-x64.tar.xz"
+            curl -fL --retry 5 --retry-delay 10 -o "$LLVM_TARBALL" \
+              "https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.7/LLVM-20.1.7-macOS-X64.tar.xz"
+            tar -xf "$LLVM_TARBALL" -C "$HOME/llvm-prebuilt"
+            rm -f "$LLVM_TARBALL"
+            LLVM_CLANG_PATH=$(find "$HOME/llvm-prebuilt" -path '*/bin/clang' -print -quit)
+            [ -n "$LLVM_CLANG_PATH" ] || { echo "Prebuilt LLVM clang not found" >&2; exit 1; }
+            LLVM_PREFIX=$(dirname "$(dirname "$LLVM_CLANG_PATH")")
+            LLD_LINK_PATH=$(find "$HOME/llvm-prebuilt" -path '*/bin/lld-link' -print -quit)
+            [ -n "$LLD_LINK_PATH" ] || { echo "Prebuilt LLVM lld-link not found" >&2; exit 1; }
+            LLD_PREFIX=$(dirname "$(dirname "$LLD_LINK_PATH")")
+            export RUSTUP_HOME="$HOME/.rustup"
+            export CARGO_HOME="$HOME/.cargo"
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$RUNNER_TEMP/rustup-init.sh"
+            sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --default-toolchain none --no-modify-path
+            export PATH="$CARGO_HOME/bin:$PATH"
+          else
+            brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
+            LLVM_PREFIX=$(brew --prefix llvm)
+            LLD_PREFIX=$(brew --prefix lld)
+          fi
           BISON_PREFIX=$(brew --prefix bison)
-          # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
+          # Keep LLVM OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
             echo "$HOME/.cargo/bin"
             echo "$BISON_PREFIX/bin"
@@ -210,12 +233,16 @@ jobs:
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
           mkdir -p "$TOOLCHAIN_DIR"
           for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            [ -x "$LLVM_PREFIX/bin/$name" ] || { echo "Missing LLVM tool $name in $LLVM_PREFIX/bin" >&2; exit 1; }
             ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
           done
+          [ -x "$LLD_PREFIX/bin/lld-link" ] || { echo "Missing lld-link in $LLD_PREFIX/bin" >&2; exit 1; }
           ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+          echo "LLVM prefix: $LLVM_PREFIX"
+          echo "Rust bin: $HOME/.cargo/bin"
 
           RUST_CHANNEL="stable"
           if [ -f "NativeMetal/rust-toolchain.toml" ]; then
@@ -237,12 +264,13 @@ jobs:
           PAGE_SIZE: ${{ inputs.page_size }}
         run: |
           python3 - <<'PYTHON'
-          import hashlib, os, subprocess
+          import hashlib, os, platform, subprocess
           from pathlib import Path
           version = (
               subprocess.check_output(['xcodebuild', '-version'])
               + subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'])
               + os.environ['PAGE_SIZE'].encode()
+              + platform.machine().encode()
           )
           key = f"sheng-macos27-kernel-v2-{os.environ['PAGE_SIZE']}-" + hashlib.sha256(version).hexdigest()[:16]
           with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
@@ -339,7 +367,7 @@ jobs:
         if: always() && steps.build-images.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          key: sheng-macos27-nativemetal-v2-${{ inputs.page_size }}-${{ runner.os }}-${{ github.run_id }}
+          key: sheng-macos27-nativemetal-v2-${{ inputs.page_size }}-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
           path: |
             UniXNU/out/feeds
             NativeMetal/target
