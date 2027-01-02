@@ -201,7 +201,7 @@ jobs:
           if [ "$RUNNER_ARCH" = "X64" ]; then
             # Homebrew no longer ships Intel bottles for LLVM and Rust.
             # Use the official prebuilt LLVM release and the rustup binary.
-            brew install dtc cmake mtools ninja bison pkgconf unifdef openssl@3 zstd blacktop/tap/ipsw glslang
+            brew install dtc mtools bison unifdef blacktop/tap/ipsw
             mkdir -p "$HOME/llvm-prebuilt"
             LLVM_TARBALL="$RUNNER_TEMP/llvm-macos-x64.tar.xz"
             curl -fL --retry 5 --retry-delay 10 -o "$LLVM_TARBALL" \
@@ -236,9 +236,15 @@ jobs:
             [ -x "$LLVM_PREFIX/bin/$name" ] || { echo "Missing LLVM tool $name in $LLVM_PREFIX/bin" >&2; exit 1; }
             ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
           done
+          # NativeMetal resolves llvm-objcopy from PATH; expose only that tool so
+          # Xcode clang stays first on PATH for XNU and macOS compilation.
+          OBJCOPY_BIN="$HOME/llvm-objcopy-bin"
+          mkdir -p "$OBJCOPY_BIN"
+          ln -sf "$LLVM_PREFIX/bin/llvm-objcopy" "$OBJCOPY_BIN/llvm-objcopy"
           [ -x "$LLD_PREFIX/bin/lld-link" ] || { echo "Missing lld-link in $LLD_PREFIX/bin" >&2; exit 1; }
           ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
+          echo "$OBJCOPY_BIN" >> "$GITHUB_PATH"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "LLVM prefix: $LLVM_PREFIX"
