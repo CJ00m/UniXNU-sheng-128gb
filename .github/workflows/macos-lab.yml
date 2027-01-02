@@ -227,7 +227,7 @@ jobs:
               "https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz"
             tar -xzf "$GLSLANG_TARBALL" -C "$HOME/glslang-prebuilt"
             rm -f "$GLSLANG_TARBALL"
-            GLSLANG_VALIDATOR=$(find "$HOME/glslang-prebuilt" -type f -name glslangValidator -perm -u+x -print -quit)
+            GLSLANG_VALIDATOR=$(find "$HOME/glslang-prebuilt" -name glslangValidator -perm -u+x -print -quit)
             [ -n "$GLSLANG_VALIDATOR" ] || { echo "Prebuilt glslangValidator not found" >&2; exit 1; }
             GLSLANG_BIN=$(dirname "$GLSLANG_VALIDATOR")
           else
