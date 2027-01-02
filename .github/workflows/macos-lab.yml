@@ -201,7 +201,7 @@ jobs:
           if [ "$RUNNER_ARCH" = "X64" ]; then
             # Homebrew no longer ships Intel bottles for LLVM and Rust.
             # Use the official prebuilt LLVM release and the rustup binary.
-            brew install dtc cmake mtools ninja bison pkgconf unifdef openssl@3 zstd blacktop/tap/ipsw glslang
+            brew install dtc mtools bison unifdef blacktop/tap/ipsw glslang
             mkdir -p "$HOME/llvm-prebuilt"
             LLVM_TARBALL="$RUNNER_TEMP/llvm-macos-x64.tar.xz"
             curl -fL --retry 5 --retry-delay 10 -o "$LLVM_TARBALL" \
