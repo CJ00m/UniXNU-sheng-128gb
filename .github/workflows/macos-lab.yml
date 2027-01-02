@@ -230,6 +230,18 @@ jobs:
             GLSLANG_VALIDATOR=$(find "$HOME/glslang-prebuilt" -name glslangValidator -perm -u+x -print -quit)
             [ -n "$GLSLANG_VALIDATOR" ] || { echo "Prebuilt glslangValidator not found" >&2; exit 1; }
             GLSLANG_BIN=$(dirname "$GLSLANG_VALIDATOR")
+            # UniXNU helpers ask Homebrew for the LLVM prefix and run
+            # $prefix/bin/llvm-* directly. Publish the prebuilt LLVM tools at
+            # Homebrew's Intel keg path without putting clang on PATH.
+            for kegname in llvm lld; do
+              if [ "$kegname" = lld ]; then prefix="$LLD_PREFIX"; else prefix="$LLVM_PREFIX"; fi
+              keg="/usr/local/opt/$kegname"
+              if [ -L "$keg" ]; then sudo rm -f "$keg"; fi
+              sudo mkdir -p "$keg"
+              if [ -e "$keg/bin" ] && [ ! -L "$keg/bin" ]; then sudo rm -rf "$keg/bin"; fi
+              sudo ln -sfn "$prefix/bin" "$keg/bin"
+            done
+            [ -x /usr/local/opt/llvm/bin/llvm-objcopy ] || { echo "Failed to expose prebuilt LLVM tools" >&2; exit 1; }
           else
             brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
             LLVM_PREFIX=$(brew --prefix llvm)
@@ -251,7 +263,10 @@ jobs:
           # Xcode clang stays first on PATH for XNU and macOS compilation.
           OBJCOPY_BIN="$HOME/llvm-objcopy-bin"
           mkdir -p "$OBJCOPY_BIN"
-          ln -sf "$LLVM_PREFIX/bin/llvm-objcopy" "$OBJCOPY_BIN/llvm-objcopy"
+          # Expose the non-compiler LLVM helpers builders probe with which().
+          for name in llvm-objcopy llvm-objdump llvm-nm llvm-ar llvm-ranlib llvm-as llvm-dis llvm-link llvm-lipo llvm-otool llvm-strip llvm-config llvm-readobj llvm-rc llvm-lib llvm-mc llvm-symbolizer llvm-profdata llvm-cov llvm-size llvm-dwarfdump llvm-readelf llvm-dlltool; do
+            if [ -x "$LLVM_PREFIX/bin/$name" ]; then ln -sf "$LLVM_PREFIX/bin/$name" "$OBJCOPY_BIN/$name"; fi
+          done
           [ -x "$LLD_PREFIX/bin/lld-link" ] || { echo "Missing lld-link in $LLD_PREFIX/bin" >&2; exit 1; }
           ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
